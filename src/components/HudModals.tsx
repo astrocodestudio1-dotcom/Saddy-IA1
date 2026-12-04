@@ -223,7 +223,7 @@ export function HudModals({
     sub_ia: 'Crear Sub-IA Especializada',
     ia_autonoma: 'Generar IA Autónoma',
     model_select: 'Seleccionar Modelo de IA',
-    pc_control: 'Control Remoto PC & Supervisor Autónomo',
+    pc_control: 'Control de Computadora & Supervisor Autónomo',
   };
 
   return (
@@ -1151,8 +1151,8 @@ export function HudModals({
                     </span>
                   </div>
                   <p className="mt-0.5 text-[11px] text-[#4A5D6E]">
-                    Controla y supervisa tu PC desde tu celular o tableta ejecutando{' '}
-                    <span className="text-[#00E5FF]">saddy_pc_bridge.py</span> en tu computadora.
+                    Supervisa y controla tu computadora (Windows / macOS / Linux) ejecutando{' '}
+                    <span className="text-[#00E5FF]">saddy_pc_bridge.py</span> en tu equipo.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1168,7 +1168,14 @@ export function HudModals({
                     className="inline-flex items-center gap-1 rounded-md bg-[#00E5FF] px-3 py-1.5 text-[11px] font-semibold text-[#04070A] hover:bg-[#33ECFF]"
                   >
                     <Download className="h-3 w-3" />
-                    <span>Puente PC (.py)</span>
+                    <span>Agente PC (.py)</span>
+                  </a>
+                  <a
+                    href="/api/pc/bridge/launcher-win"
+                    className="inline-flex items-center gap-1 rounded-md border border-[#152635] bg-[#182A3A] px-2.5 py-1.5 text-[11px] font-medium text-[#E2E8F0] hover:border-[#00E5FF] hover:text-[#00E5FF]"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>Lanzador Win (.bat)</span>
                   </a>
                 </div>
               </div>
@@ -1295,7 +1302,7 @@ export function HudModals({
               {/* Mobile / Tablet Safe Remote Control Pad */}
               <div className="space-y-4 rounded-md border border-[#152635] bg-[#060B10] p-4">
                 <div className="text-xs font-semibold text-[#00E5FF]">
-                  Control Remoto desde Celular / Tableta → Computadora
+                  Control Directo de Computadora (Acciones Seguras)
                 </div>
 
                 {/* System & Diagnostics */}

@@ -15,7 +15,7 @@ export default defineConfig({
         name: 'S.A.D.D.Y. System',
         short_name: 'SADDY',
         description:
-          'Asistente inteligente multiplataforma para supervisar y controlar tu computadora desde PC, celular o tableta.',
+          'Asistente inteligente para computadora con supervisión autónoma, voz natural y control directo de tu equipo.',
         theme_color: '#04070A',
         background_color: '#04070A',
         display: 'standalone',

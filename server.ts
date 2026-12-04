@@ -316,7 +316,7 @@ const SADDY_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'enviar_comando_pc',
     description:
-      'Envía un comando seguro de control remoto desde celular/tableta a la computadora enlazada: diagnostico_completo, procesos_top, estado_discos, test_red, subir_volumen, bajar_volumen, silenciar, pausar_musica, siguiente_pista, anterior_pista, abrir_app (arg: calculadora|navegador|bloc_notas|explorador|terminal|vscode|spotify), cerrar_app (arg: chrome|msedge|firefox|notepad|calc|spotify|discord|vlc), bloquear_pantalla, suspender_pc, abrir_url, notificacion_pc, limpiar_temporales, optimizar_sistema.',
+      'Envía un comando seguro de control directo a la computadora enlazada: diagnostico_completo, procesos_top, estado_discos, test_red, subir_volumen, bajar_volumen, silenciar, pausar_musica, siguiente_pista, anterior_pista, abrir_app (arg: calculadora|navegador|bloc_notas|explorador|terminal|vscode|spotify), cerrar_app (arg: chrome|msedge|firefox|notepad|calc|spotify|discord|vlc), bloquear_pantalla, suspender_pc, abrir_url, notificacion_pc, limpiar_temporales, optimizar_sistema.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -435,7 +435,7 @@ function executeSaddyTool(name: string, args: Record<string, unknown>): string {
 }
 
 // ============================================================================
-// Autonomous PC Supervisor & Remote Phone-to-PC Bridge
+// Autonomous PC Supervisor & Local Desktop Agent Bridge
 // ============================================================================
 const PC_PAIRING_TOKEN =
   process.env.SADDY_PC_TOKEN?.trim() || crypto.randomBytes(12).toString('hex');
@@ -672,7 +672,7 @@ function evaluateCurrentPcHealth(): PcHealthReport {
       component: 'Agente Puente en tu PC',
       detail: 'Tu computadora personal aún no está vinculada al puente remoto.',
       recommendation:
-        'Descarga y ejecuta "saddy_pc_bridge.py" en tu PC para supervisar discos, batería y controlarla desde tu celular.',
+        'Descarga y ejecuta "saddy_pc_bridge.py" (o "iniciar_saddy_pc.bat" en Windows) en tu computadora para supervisar discos, batería y ejecutar órdenes locales.',
     });
   } else {
     faults.push({
@@ -1361,10 +1361,10 @@ async function startServer() {
     const host = req.headers['x-forwarded-host']?.toString() || req.get('host');
     const serverUrl = `${proto}://${host}`;
     const script = `"""
-S.A.D.D.Y. Autonomous PC Supervisor & Phone-to-PC Bridge
+S.A.D.D.Y. Autonomous PC Supervisor & Desktop Agent
 Ejecuta este script en tu computadora (Windows / macOS / Linux) para:
 1. Supervisar CPU, RAM, discos, batería, procesos pesados y fallas en tiempo real.
-2. Controlar tu computadora de forma segura desde tu celular o tableta (solo acciones permitidas).
+2. Ejecutar acciones seguras y automatización autónoma directamente en tu computadora.
 
 Requisitos opcionales recomendados:
   pip install psutil
@@ -1611,6 +1611,62 @@ while True:
       'attachment; filename="saddy_pc_bridge.py"'
     );
     res.send(script);
+  });
+
+  app.get('/api/pc/bridge/launcher-win', (_req: Request, res: Response) => {
+    const bat = `@echo off
+title S.A.D.D.Y. - Agente Autonomo para Computadora
+cd /d "%~dp0"
+echo ====================================================
+echo   S.A.D.D.Y. Desktop Agent (Windows)
+echo ====================================================
+where python >nul 2>nul
+if %errorlevel% neq 0 (
+  echo [ERROR] No se detecto Python instalado en tu PC.
+  echo Descargalo desde https://www.python.org/downloads/ y marca "Add Python to PATH".
+  pause
+  exit /b 1
+)
+if not exist "saddy_pc_bridge.py" (
+  echo [ERROR] Coloca este archivo junto a saddy_pc_bridge.py en la misma carpeta.
+  pause
+  exit /b 1
+)
+echo Verificando sensor psutil...
+python -c "import psutil" >nul 2>nul
+if %errorlevel% neq 0 (
+  echo Instalando psutil...
+  pip install psutil
+)
+echo Iniciando S.A.D.D.Y. PC Bridge...
+python saddy_pc_bridge.py
+pause
+`;
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="iniciar_saddy_pc.bat"'
+    );
+    res.send(bat);
+  });
+
+  app.get('/api/pc/bridge/launcher-unix', (_req: Request, res: Response) => {
+    const sh = `#!/usr/bin/env bash
+cd "$(dirname "$0")"
+echo "=== S.A.D.D.Y. Desktop Agent (macOS / Linux) ==="
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "[ERROR] Instala Python 3 primero."
+  exit 1
+fi
+python3 -c "import psutil" >/dev/null 2>&1 || pip3 install psutil
+python3 saddy_pc_bridge.py
+`;
+    res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="iniciar_saddy_pc.sh"'
+    );
+    res.send(sh);
   });
 
   app.get('/api/system/diagnose', (_req: Request, res: Response) => {
