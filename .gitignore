@@ -21,3 +21,12 @@ npm-debug.log*
 yarn-debug.log*
 .DS_Store
 Thumbs.db
+
+# Python desktop runtime & caches
+__pycache__/
+*.py[cod]
+python_desktop/.venv/
+python_desktop/venv/
+python_desktop/saddy_data/
+python_desktop/generated_code/
+

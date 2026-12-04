@@ -6,6 +6,7 @@ import {
   Camera,
   Code2,
   Cpu,
+  Download,
   FileCode2,
   Keyboard,
   Loader2,
@@ -224,6 +225,10 @@ export default function App() {
   const seenSupervisorAlertsRef = useRef<Set<string>>(new Set(['sup-init']));
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const speechIdRef = useRef<number>(0);
+  const pairingTokenRef = useRef<string>('');
+  const localBridgeActiveRef = useRef<boolean>(false);
+  const localBridgeAttemptedRef = useRef<boolean>(false);
+  const dispatchedLocalCmdsRef = useRef<Set<string>>(new Set());
 
   const stopSpeaking = useCallback(() => {
     speechIdRef.current += 1;
@@ -469,55 +474,169 @@ export default function App() {
     };
   }, []);
 
-  // Autonomous PC Supervisor polling (checks faults vs healthy status)
-  const refreshPcStatus = useCallback(async () => {
+  const syncLocalLaptopBridge = useCallback(async (force = false) => {
+    const token = pairingTokenRef.current;
+    if (!token) return false;
+    if (!force && localBridgeAttemptedRef.current && !localBridgeActiveRef.current) {
+      return false;
+    }
+    localBridgeAttemptedRef.current = true;
     try {
-      const res = await fetch('/api/pc/status');
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        report: PcHealthReport;
-        commands: PcRemoteCommand[];
-        alerts: SupervisorAlert[];
-        supervisorEnabled: boolean;
-        autonomy?: AutonomySettings;
-      };
-      setPcReport(data.report);
-      setPcCommands(data.commands);
-      setSupervisorAlerts(data.alerts);
-      if (data.autonomy) {
-        setAutonomySettings(data.autonomy);
-      } else {
-        setAutonomySettings((prev) => ({
-          ...prev,
-          supervisorEnabled: data.supervisorEnabled,
-        }));
+      const localRes = await fetch('http://127.0.0.1:5055/status', {
+        headers: { 'x-saddy-token': token },
+        signal: AbortSignal.timeout(1500),
+      });
+      if (!localRes.ok) {
+        localBridgeActiveRef.current = false;
+        return false;
       }
+      const localJson = (await localRes.json()) as {
+        ok?: boolean;
+        metrics?: Record<string, unknown>;
+      };
+      if (!localJson.ok || !localJson.metrics) {
+        localBridgeActiveRef.current = false;
+        return false;
+      }
+      localBridgeActiveRef.current = true;
 
-      if (autonomyActive) {
-        for (const alert of data.alerts) {
-          if (!seenSupervisorAlertsRef.current.has(alert.id)) {
-            seenSupervisorAlertsRef.current.add(alert.id);
-            if (alert.severity === 'critico' || alert.severity === 'atencion') {
-              addBubble(`🛡️ [Supervisor Autónomo] ${alert.message}`, 'saddy');
-            } else if (
-              alert.severity === 'ok' &&
-              (alert.message.startsWith('Rutina autónoma') ||
-                alert.message.startsWith('Cuidado autónomo') ||
-                alert.message.startsWith('Supervisión autónoma de'))
-            ) {
-              addBubble(`✨ [Autonomía SADDY] ${alert.message}`, 'saddy');
+      const hbRes = await fetch('/api/pc/bridge/heartbeat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-saddy-token': token,
+        },
+        body: JSON.stringify(localJson.metrics),
+      });
+      if (!hbRes.ok) return true;
+      const hbJson = (await hbRes.json()) as {
+        pendingCommands?: PcRemoteCommand[];
+      };
+
+      for (const cmd of hbJson.pendingCommands ?? []) {
+        if (dispatchedLocalCmdsRef.current.has(cmd.id)) continue;
+        dispatchedLocalCmdsRef.current.add(cmd.id);
+        try {
+          const execRes = await fetch('http://127.0.0.1:5055/command', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-saddy-token': token,
+            },
+            body: JSON.stringify(cmd),
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (execRes.ok) {
+            const execJson = (await execRes.json()) as {
+              status?: 'completado' | 'error';
+              output?: string;
+            };
+            await fetch('/api/pc/bridge/result', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-saddy-token': token,
+              },
+              body: JSON.stringify({
+                commandId: cmd.id,
+                status: execJson.status === 'error' ? 'error' : 'completado',
+                output: execJson.output || '',
+              }),
+            });
+          }
+        } catch {
+          // Ignore single command failure
+        }
+      }
+      return true;
+    } catch {
+      localBridgeActiveRef.current = false;
+      return false;
+    }
+  }, []);
+
+  // Autonomous PC Supervisor polling (checks faults vs healthy status)
+  const refreshPcStatus = useCallback(
+    async (forceLocal = false) => {
+      try {
+        if (
+          pairingTokenRef.current &&
+          (forceLocal || localBridgeActiveRef.current || !localBridgeAttemptedRef.current)
+        ) {
+          await syncLocalLaptopBridge(forceLocal);
+        }
+
+        const res = await fetch('/api/pc/status');
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          pairingToken?: string;
+          bridgeConnected?: boolean;
+          report: PcHealthReport;
+          commands: PcRemoteCommand[];
+          alerts: SupervisorAlert[];
+          supervisorEnabled: boolean;
+          autonomy?: AutonomySettings;
+        };
+
+        const hadToken = Boolean(pairingTokenRef.current);
+        if (data.pairingToken) {
+          pairingTokenRef.current = data.pairingToken;
+        }
+        // First time we receive pairingToken on boot, probe 127.0.0.1:5055 once immediately
+        if (!hadToken && data.pairingToken && !data.bridgeConnected) {
+          const linked = await syncLocalLaptopBridge(true);
+          if (linked) {
+            const res2 = await fetch('/api/pc/status');
+            if (res2.ok) {
+              const d2 = (await res2.json()) as typeof data;
+              setPcReport(d2.report);
+              setPcCommands(d2.commands);
+              setSupervisorAlerts(d2.alerts);
+              if (d2.autonomy) setAutonomySettings(d2.autonomy);
+              return;
             }
           }
         }
+
+        setPcReport(data.report);
+        setPcCommands(data.commands);
+        setSupervisorAlerts(data.alerts);
+        if (data.autonomy) {
+          setAutonomySettings(data.autonomy);
+        } else {
+          setAutonomySettings((prev) => ({
+            ...prev,
+            supervisorEnabled: data.supervisorEnabled,
+          }));
+        }
+
+        if (autonomyActive) {
+          for (const alert of data.alerts) {
+            if (!seenSupervisorAlertsRef.current.has(alert.id)) {
+              seenSupervisorAlertsRef.current.add(alert.id);
+              if (alert.severity === 'critico' || alert.severity === 'atencion') {
+                addBubble(`🛡️ [Supervisor Autónomo] ${alert.message}`, 'saddy');
+              } else if (
+                alert.severity === 'ok' &&
+                (alert.message.startsWith('Rutina autónoma') ||
+                  alert.message.startsWith('Cuidado autónomo') ||
+                  alert.message.startsWith('Supervisión autónoma de'))
+              ) {
+                addBubble(`✨ [Autonomía SADDY] ${alert.message}`, 'saddy');
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore transient poll errors
       }
-    } catch {
-      // Ignore transient poll errors
-    }
-  }, [autonomyActive, addBubble]);
+    },
+    [autonomyActive, addBubble, syncLocalLaptopBridge]
+  );
 
   useEffect(() => {
     void refreshPcStatus();
-    const id = window.setInterval(() => void refreshPcStatus(), 10_000);
+    const id = window.setInterval(() => void refreshPcStatus(), 5_000);
     return () => window.clearInterval(id);
   }, [refreshPcStatus]);
 
@@ -763,7 +882,7 @@ export default function App() {
       body: JSON.stringify({ action, arg }),
     });
     if (!res.ok) return;
-    await refreshPcStatus();
+    await refreshPcStatus(true);
   };
 
   const handleUpdateAutonomy = async (patch: Partial<AutonomySettings>) => {
@@ -1172,6 +1291,7 @@ export default function App() {
         const data = (await res.json()) as {
           reply?: string;
           error?: string;
+          toolsUsed?: string[];
           agenda?: AgendaItem[];
           alarms?: string[];
           notes?: KnowledgeNote[];
@@ -1183,6 +1303,12 @@ export default function App() {
         if (data.notes) setNotes(data.notes);
         if (data.actions) setActions(data.actions);
         if (data.trainingExamples) setTrainingExamples(data.trainingExamples);
+        if (
+          data.toolsUsed?.includes('enviar_comando_pc') ||
+          data.toolsUsed?.includes('supervisar_computadora')
+        ) {
+          void refreshPcStatus(true);
+        }
         if (!res.ok || !data.reply) {
           throw new Error(
             data.error || 'No se pudo obtener respuesta del agente.'
@@ -1210,6 +1336,7 @@ export default function App() {
       saddyMode,
       activeModel,
       wakeWordActive,
+      refreshPcStatus,
     ]
   );
 
@@ -1369,6 +1496,15 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-3 sm:gap-5 text-xs font-mono tabular-nums shrink-0">
+          <a
+            href="/api/pc/desktop-python-zip"
+            download="SADDY_Desktop_Python.zip"
+            title="Descargar toda la aplicación S.A.D.D.Y. en formato Python para computadora"
+            className="inline-flex items-center gap-1.5 rounded border border-[#10B981]/50 bg-[#0B1219] px-2.5 py-1 text-[11px] font-semibold text-[#10B981] transition hover:border-[#10B981] hover:bg-[#10B981]/15"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Python PC (.zip)</span>
+          </a>
           <PWAInstallButton />
           <span className="text-[#E2E8F0]">{clock}</span>
           <span className="hidden sm:inline text-[#E2E8F0]">
@@ -1492,7 +1628,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  void refreshPcStatus();
+                  void refreshPcStatus(true);
                   setActiveModal('pc_control');
                 }}
                 className="col-span-2 h-8 rounded-md bg-[#0C1824] border border-[#152635] px-2.5 text-[11px] text-[#00E5FF] hover:bg-[#142638] transition-colors truncate"
@@ -1868,7 +2004,7 @@ export default function App() {
         onGenerateTrainerScript={handleGenerateTrainerScript}
         onSendPcCommand={handleSendPcCommand}
         onUpdateAutonomy={handleUpdateAutonomy}
-        onRefreshPcStatus={refreshPcStatus}
+        onRefreshPcStatus={() => refreshPcStatus(true)}
         onRunDiagnose={runDiagnose}
         onFetchMoodle={fetchMoodle}
         onGenerateStudyDraft={handleGenerateStudyDraft}

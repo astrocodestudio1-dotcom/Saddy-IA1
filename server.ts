@@ -1,8 +1,10 @@
 import express, { Request, Response } from 'express';
 import crypto from 'crypto';
+import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import zlib from 'zlib';
 import { createServer as createViteServer } from 'vite';
 import {
   Content,
@@ -437,8 +439,24 @@ function executeSaddyTool(name: string, args: Record<string, unknown>): string {
 // ============================================================================
 // Autonomous PC Supervisor & Local Desktop Agent Bridge
 // ============================================================================
-const PC_PAIRING_TOKEN =
-  process.env.SADDY_PC_TOKEN?.trim() || crypto.randomBytes(12).toString('hex');
+function loadOrCreatePairingToken(): string {
+  const fromEnv = process.env.SADDY_PC_TOKEN?.trim();
+  if (fromEnv) return fromEnv;
+  const tokenPath = path.join(os.tmpdir(), 'saddy_pc_token.txt');
+  try {
+    if (fs.existsSync(tokenPath)) {
+      const saved = fs.readFileSync(tokenPath, 'utf-8').trim();
+      if (saved.length >= 12) return saved;
+    }
+    const fresh = crypto.randomBytes(12).toString('hex');
+    fs.writeFileSync(tokenPath, fresh, 'utf-8');
+    return fresh;
+  } catch {
+    return crypto.randomBytes(12).toString('hex');
+  }
+}
+
+const PC_PAIRING_TOKEN = loadOrCreatePairingToken();
 
 const ALLOWED_PC_ACTIONS = new Set<PcRemoteAction>([
   'diagnostico_completo',
@@ -1376,12 +1394,18 @@ import platform
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.request
 import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SERVER_URL = "${serverUrl}"
 PAIRING_TOKEN = "${PC_PAIRING_TOKEN}"
+LOCAL_PORT = 5055
+
+executed_lock = threading.Lock()
+executed_ids = set()
 
 def read_metrics():
     cpu = 0.0
@@ -1460,7 +1484,7 @@ def run_safe_action(action: str, arg: str | None = None):
             return "error", f"Falla de red detectada: {exc}"
     if action == "abrir_url" and arg and (arg.startswith("http://") or arg.startswith("https://")):
         webbrowser.open(arg)
-        return "completado", f"Abriendo en tu PC: {arg}"
+        return "completado", f"Abriendo en tu laptop: {arg}"
     if action == "bloquear_pantalla":
         if sys_name == "Windows":
             ctypes.windll.user32.LockWorkStation()
@@ -1521,7 +1545,7 @@ def run_safe_action(action: str, arg: str | None = None):
         if key not in table:
             return "error", f"Aplicación no permitida: {key}"
         subprocess.Popen(table[key])
-        return "completado", f"Aplicación iniciada en tu PC: {key}."
+        return "completado", f"Aplicación iniciada en tu laptop: {key}."
     if action == "cerrar_app":
         allowed_procs = {
             "chrome": "chrome.exe",
@@ -1540,11 +1564,11 @@ def run_safe_action(action: str, arg: str | None = None):
             subprocess.run(["taskkill", "/IM", allowed_procs[key], "/F"], check=False)
         else:
             subprocess.run(["pkill", "-f", key], check=False)
-        return "completado", f"Proceso cerrado en tu PC: {key}."
+        return "completado", f"Proceso cerrado en tu laptop: {key}."
     if action == "suspender_pc":
         if sys_name == "Windows":
             ctypes.windll.PowrProf.SetSuspendState(0, 1, 0)
-            return "completado", "PC entrando en suspensión."
+            return "completado", "Laptop entrando en suspensión."
         if sys_name == "Darwin":
             subprocess.run(["pmset", "sleepnow"], check=False)
             return "completado", "Mac entrando en suspensión."
@@ -1582,28 +1606,116 @@ def run_safe_action(action: str, arg: str | None = None):
         return "completado", f"Optimización completada: {removed} archivos temporales antiguos eliminados ({freed_mb} MB libres). Estado actual CPU {m['cpuPercent']}%, RAM {m['ramPercent']}%."
     return "error", f"Acción desconocida: {action}"
 
+def run_command_once(cmd_id: str | None, action: str, arg: str | None):
+    if cmd_id:
+        with executed_lock:
+            if cmd_id in executed_ids:
+                return "completado", "Comando ya ejecutado."
+            executed_ids.add(cmd_id)
+            if len(executed_ids) > 200:
+                executed_ids.clear()
+    status, out = run_safe_action(action, arg)
+    print(f"[SADDY-PC] Orden {action} -> {out}")
+    return status, out
+
+class LocalBridgeHandler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def _send_cors(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, x-saddy-token")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+
+    def _send_json(self, code: int, payload: dict):
+        raw = json.dumps(payload).encode("utf-8")
+        self.send_response(code)
+        self._send_cors()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._send_cors()
+        self.end_headers()
+
+    def do_GET(self):
+        if self.headers.get("x-saddy-token", "").strip() != PAIRING_TOKEN:
+            self._send_json(401, {"error": "Token inválido"})
+            return
+        if self.path == "/status":
+            self._send_json(200, {"ok": True, "metrics": read_metrics()})
+            return
+        self._send_json(404, {"error": "Ruta no encontrada"})
+
+    def do_POST(self):
+        if self.headers.get("x-saddy-token", "").strip() != PAIRING_TOKEN:
+            self._send_json(401, {"error": "Token inválido"})
+            return
+        if self.path == "/command":
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            body = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except Exception:
+                self._send_json(400, {"error": "JSON inválido"})
+                return
+            cmd_id = data.get("id")
+            action = str(data.get("action", "")).strip()
+            arg = data.get("arg")
+            status, out = run_command_once(cmd_id, action, arg)
+            self._send_json(200, {"ok": True, "commandId": cmd_id, "status": status, "output": out})
+            return
+        self._send_json(404, {"error": "Ruta no encontrada"})
+
+def start_local_server():
+    server = ThreadingHTTPServer(("127.0.0.1", LOCAL_PORT), LocalBridgeHandler)
+    print(f"[SADDY-PC] Canal local activo en http://127.0.0.1:{LOCAL_PORT} para tu navegador.")
+    server.serve_forever()
+
 def post_json(path: str, payload: dict):
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         f"{SERVER_URL}{path}",
         data=data,
-        headers={"Content-Type": "application/json", "x-saddy-token": PAIRING_TOKEN},
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "x-saddy-token": PAIRING_TOKEN,
+        },
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=8) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        ctype = resp.headers.get("Content-Type", "")
+        raw = resp.read().decode("utf-8", errors="replace").strip()
+        if "text/html" in ctype.lower() or raw.startswith("<"):
+            raise RuntimeError("AUTH_HTML_REDIRECT")
+        return json.loads(raw)
 
-print(f"[SADDY-PC] Supervisando {platform.node()} y conectado a {SERVER_URL}")
+threading.Thread(target=start_local_server, daemon=True).start()
+print(f"[SADDY-PC] Supervisando laptop {platform.node()}...")
+auth_notice_printed = False
+
 while True:
     try:
         res = post_json("/api/pc/bridge/heartbeat", read_metrics())
+        auth_notice_printed = False
         for cmd in res.get("pendingCommands", []):
-            status, out = run_safe_action(cmd.get("action", ""), cmd.get("arg"))
+            status, out = run_command_once(cmd.get("id"), cmd.get("action", ""), cmd.get("arg"))
             post_json("/api/pc/bridge/result", {"commandId": cmd["id"], "status": status, "output": out})
-            print(f"[SADDY-PC] Orden {cmd.get('action')} -> {out}")
+        time.sleep(5)
     except Exception as exc:
-        print(f"[SADDY-PC] Reintentando conexión: {exc}")
-    time.sleep(5)
+        if "AUTH_HTML_REDIRECT" in str(exc) or "Expecting value" in str(exc):
+            if not auth_notice_printed:
+                print("[SADDY-PC] La vista previa usa inicio de sesión Google; usando canal directo del navegador (127.0.0.1:5055).")
+                print("[SADDY-PC] Mantén abierta la pestaña de S.A.D.D.Y. en Chrome/Edge de esta laptop.")
+                auth_notice_printed = True
+            time.sleep(30)
+        else:
+            print(f"[SADDY-PC] Esperando conexión al servidor ({exc}). Canal local 127.0.0.1:{LOCAL_PORT} sigue activo.")
+            time.sleep(10)
 `;
     res.setHeader('Content-Type', 'text/x-python; charset=utf-8');
     res.setHeader(
@@ -1667,6 +1779,142 @@ python3 saddy_pc_bridge.py
       'attachment; filename="iniciar_saddy_pc.sh"'
     );
     res.send(sh);
+  });
+
+  app.get('/api/pc/desktop-python-zip', (_req: Request, res: Response) => {
+    const desktopDir = path.join(__dirname, 'python_desktop');
+    if (!fs.existsSync(desktopDir)) {
+      res.status(404).json({ error: 'No se encontró la carpeta python_desktop.' });
+      return;
+    }
+
+    const crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) {
+        c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      }
+      crcTable[n] = c >>> 0;
+    }
+    const crc32 = (buf: Buffer): number => {
+      let c = 0xffffffff;
+      for (let i = 0; i < buf.length; i += 1) {
+        c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+      }
+      return (c ^ 0xffffffff) >>> 0;
+    };
+
+    const excludedDirs = new Set([
+      '__pycache__',
+      '.venv',
+      'venv',
+      'saddy_data',
+      'generated_code',
+      '.git',
+    ]);
+    const excludedFiles = new Set(['.env', '.DS_Store', 'Thumbs.db']);
+
+    const entries: { relPath: string; data: Buffer }[] = [];
+    const walk = (dir: string, prefix: string) => {
+      const dirents = fs.readdirSync(dir, { withFileTypes: true });
+      for (const entry of dirents) {
+        if (entry.isDirectory()) {
+          if (excludedDirs.has(entry.name)) continue;
+          walk(path.join(dir, entry.name), `${prefix}${entry.name}/`);
+        } else if (entry.isFile()) {
+          if (excludedFiles.has(entry.name) || entry.name.endsWith('.pyc')) {
+            continue;
+          }
+          const full = path.join(dir, entry.name);
+          entries.push({
+            relPath: `${prefix}${entry.name}`,
+            data: fs.readFileSync(full),
+          });
+        }
+      }
+    };
+    walk(desktopDir, 'SADDY_Desktop_Python/');
+
+    const now = new Date();
+    const dosTime =
+      ((now.getHours() & 0x1f) << 11) |
+      ((now.getMinutes() & 0x3f) << 5) |
+      ((now.getSeconds() >> 1) & 0x1f);
+    const dosDate =
+      (((Math.max(1980, now.getFullYear()) - 1980) & 0x7f) << 9) |
+      (((now.getMonth() + 1) & 0x0f) << 5) |
+      (now.getDate() & 0x1f);
+
+    const localParts: Buffer[] = [];
+    const centralParts: Buffer[] = [];
+    let offset = 0;
+
+    for (const item of entries) {
+      const nameBuf = Buffer.from(item.relPath, 'utf8');
+      const raw = item.data;
+      const compressed = zlib.deflateRawSync(raw);
+      const useDeflate = compressed.length < raw.length;
+      const payload = useDeflate ? compressed : raw;
+      const method = useDeflate ? 8 : 0;
+      const crc = crc32(raw);
+
+      const localHeader = Buffer.alloc(30);
+      localHeader.writeUInt32LE(0x04034b50, 0);
+      localHeader.writeUInt16LE(20, 4);
+      localHeader.writeUInt16LE(0x0800, 6);
+      localHeader.writeUInt16LE(method, 8);
+      localHeader.writeUInt16LE(dosTime, 10);
+      localHeader.writeUInt16LE(dosDate, 12);
+      localHeader.writeUInt32LE(crc, 14);
+      localHeader.writeUInt32LE(payload.length, 18);
+      localHeader.writeUInt32LE(raw.length, 22);
+      localHeader.writeUInt16LE(nameBuf.length, 26);
+      localHeader.writeUInt16LE(0, 28);
+
+      localParts.push(localHeader, nameBuf, payload);
+
+      const centralHeader = Buffer.alloc(46);
+      centralHeader.writeUInt32LE(0x02014b50, 0);
+      centralHeader.writeUInt16LE(20, 4);
+      centralHeader.writeUInt16LE(20, 6);
+      centralHeader.writeUInt16LE(0x0800, 8);
+      centralHeader.writeUInt16LE(method, 10);
+      centralHeader.writeUInt16LE(dosTime, 12);
+      centralHeader.writeUInt16LE(dosDate, 14);
+      centralHeader.writeUInt32LE(crc, 16);
+      centralHeader.writeUInt32LE(payload.length, 20);
+      centralHeader.writeUInt32LE(raw.length, 24);
+      centralHeader.writeUInt16LE(nameBuf.length, 28);
+      centralHeader.writeUInt16LE(0, 30);
+      centralHeader.writeUInt16LE(0, 32);
+      centralHeader.writeUInt16LE(0, 34);
+      centralHeader.writeUInt16LE(0, 36);
+      centralHeader.writeUInt32LE(0, 38);
+      centralHeader.writeUInt32LE(offset, 42);
+
+      centralParts.push(centralHeader, nameBuf);
+      offset += localHeader.length + nameBuf.length + payload.length;
+    }
+
+    const centralDirBuf = Buffer.concat(centralParts);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(0, 4);
+    eocd.writeUInt16LE(0, 6);
+    eocd.writeUInt16LE(entries.length, 8);
+    eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(centralDirBuf.length, 12);
+    eocd.writeUInt32LE(offset, 16);
+    eocd.writeUInt16LE(0, 20);
+
+    const zipBuffer = Buffer.concat([...localParts, centralDirBuf, eocd]);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="SADDY_Desktop_Python.zip"'
+    );
+    res.setHeader('Content-Length', String(zipBuffer.length));
+    res.send(zipBuffer);
   });
 
   app.get('/api/system/diagnose', (_req: Request, res: Response) => {

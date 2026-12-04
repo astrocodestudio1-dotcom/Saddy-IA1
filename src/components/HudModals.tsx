@@ -1165,6 +1165,14 @@ export function HudModals({
                     Actualizar
                   </button>
                   <a
+                    href="/api/pc/desktop-python-zip"
+                    download="SADDY_Desktop_Python.zip"
+                    className="inline-flex items-center gap-1 rounded-md bg-[#10B981] px-3 py-1.5 text-[11px] font-semibold text-[#04070A] hover:bg-[#34D399]"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>App Python Completa (.zip)</span>
+                  </a>
+                  <a
                     href="/api/pc/bridge/script"
                     className="inline-flex items-center gap-1 rounded-md bg-[#00E5FF] px-3 py-1.5 text-[11px] font-semibold text-[#04070A] hover:bg-[#33ECFF]"
                   >
