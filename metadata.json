@@ -1,0 +1,8 @@
+{
+  "name": "Saddy IA",
+  "description": "Asistente virtual inteligente con integración Gemini, gestión académica y automatización local.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

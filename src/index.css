@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #04070a;
+    color: #e2e8f0;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+}
+
+@keyframes hologram-sweep {
+  0% {
+    transform: translateY(-100%);
+  }
+  100% {
+    transform: translateY(340px);
+  }
+}
+
+@keyframes hologram-breathe {
+  0%, 100% {
+    transform: scale(1) translateY(0px);
+  }
+  50% {
+    transform: scale(1.015) translateY(-3px);
+  }
+}
+
+.hologram-scan-line {
+  animation: hologram-sweep 3.4s linear infinite;
+}
+
+.hologram-breathe {
+  animation: hologram-breathe 4.2s ease-in-out infinite;
+}
+
+/* Custom dark scrollbar for HUD chat & logs */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #060b10;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #152635;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #1f3950;
+}
