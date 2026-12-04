@@ -669,18 +669,18 @@ function evaluateCurrentPcHealth(): PcHealthReport {
     faults.push({
       id: 'bridge-unlinked',
       severity: 'atencion',
-      component: 'Agente Puente en tu PC',
-      detail: 'Tu computadora personal aún no está vinculada al puente remoto.',
+      component: 'Agente Local en tu Laptop',
+      detail: 'Tu laptop aún no está vinculada al agente local.',
       recommendation:
-        'Descarga y ejecuta "saddy_pc_bridge.py" (o "iniciar_saddy_pc.bat" en Windows) en tu computadora para supervisar discos, batería y ejecutar órdenes locales.',
+        'Descarga "saddy_pc_bridge.py" e "iniciar_saddy_pc.bat" en la misma carpeta de tu laptop y ejecuta el .bat.',
     });
   } else {
     faults.push({
       id: 'bridge-offline',
       severity: 'atencion',
-      component: 'Agente Puente en tu PC',
-      detail: `Se perdió latido con ${pcBridgeSnapshot.hostname}.`,
-      recommendation: 'Verifica que tu PC siga encendida y con internet.',
+      component: 'Agente Local en tu Laptop',
+      detail: `Se perdió conexión con ${pcBridgeSnapshot.hostname}.`,
+      recommendation: 'Verifica que tu laptop siga encendida y con el agente abierto.',
     });
   }
 
@@ -2710,7 +2710,7 @@ Notas del estudiante: ${cleanNotes}`;
   // Frontend middleware / static serving
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

@@ -14,7 +14,7 @@ export const PWAInstallButton: React.FC = () => {
       className="inline-flex items-center gap-1.5 rounded-md border border-[#00E5FF]/50 bg-[#00E5FF]/10 px-2.5 py-1 text-[11px] font-medium text-[#00E5FF] hover:bg-[#00E5FF]/20 transition-colors whitespace-nowrap"
     >
       <MonitorDown className="h-3 w-3" />
-      <span>Instalar en PC</span>
+      <span>Instalar en Laptop</span>
     </button>
   );
 };

@@ -1146,13 +1146,14 @@ export function HudModals({
                     />
                     <span>
                       {pcReport?.connected
-                        ? `PC Conectada: ${pcReport.hostname} (${pcReport.os})`
-                        : `Supervisión Local (${pcReport?.hostname || 'Sistema'}) — PC personal sin vincular`}
+                        ? `Laptop Conectada: ${pcReport.hostname} (${pcReport.os})`
+                        : `Supervisión Local (${pcReport?.hostname || 'Sistema'}) — Laptop sin vincular`}
                     </span>
                   </div>
                   <p className="mt-0.5 text-[11px] text-[#4A5D6E]">
-                    Supervisa y controla tu computadora (Windows / macOS / Linux) ejecutando{' '}
-                    <span className="text-[#00E5FF]">saddy_pc_bridge.py</span> en tu equipo.
+                    Paso 1: Descarga ambos archivos en la misma carpeta de tu laptop. Paso 2: Abre{' '}
+                    <span className="text-[#00E5FF]">iniciar_saddy_pc.bat</span> (Windows) o{' '}
+                    <span className="text-[#00E5FF]">saddy_pc_bridge.py</span>.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1168,7 +1169,7 @@ export function HudModals({
                     className="inline-flex items-center gap-1 rounded-md bg-[#00E5FF] px-3 py-1.5 text-[11px] font-semibold text-[#04070A] hover:bg-[#33ECFF]"
                   >
                     <Download className="h-3 w-3" />
-                    <span>Agente PC (.py)</span>
+                    <span>Agente Laptop (.py)</span>
                   </a>
                   <a
                     href="/api/pc/bridge/launcher-win"
